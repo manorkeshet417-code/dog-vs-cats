@@ -293,6 +293,21 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     font-size:clamp(4rem,16vw,8rem);font-weight:900;color:#fff;text-shadow:0 8px 30px rgba(0,0,0,.5);
   }
   .countdown.show{display:grid;}
+  .draw-box{position:fixed;inset:0;z-index:60;display:none;place-content:center;justify-items:center;gap:22px;padding:18px;
+    background:#0a1222;color:#fff;text-align:center;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;}
+  .draw-box.show{display:grid;}
+  .draw-box h2{margin:0;font-size:clamp(1.7rem,6vw,3rem);}
+  .draw-cards{display:flex;gap:16px;justify-content:center;}
+  .draw-card{width:min(40vw,230px);min-height:210px;padding:16px 10px;border-radius:22px;border:4px solid #33415f;background:#17233b;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;}
+  .draw-card .pic{height:110px;display:grid;place-items:center;font-size:5rem;font-weight:900;line-height:1;}
+  .draw-card .pic svg{height:110px;width:auto;max-width:100%;}
+  .draw-card b{font-size:1.15rem;overflow-wrap:anywhere;}
+  .draw-card span{min-height:1.5em;font-weight:800;color:#cbd5e1;}
+  .draw-card.lit{border-color:#facc15;background:#2a2a1c;}
+  .draw-card.won{border-color:#22c55e;background:#14532d;}
+  .draw-card.won span{color:#bbf7d0;}
+  .draw-result{margin:0;min-height:1.5em;font-size:clamp(1.3rem,5vw,2.1rem);font-weight:900;}
 
   /* touch controls */
   .touch{display:none;}
@@ -1238,12 +1253,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
     <div class="hunt-panel" id="huntPanel">
       <h2>חדר הציד</h2>
-      <p class="hunt-sub">בחרו תפקיד והצביעו על המפה — גם השורדים מצביעים, והמפה עם הכי הרבה קולות מנצחת.</p>
+      <p class="hunt-sub">בכל סיבוב יש הגרלה: היא קובעת מי המפלצת ומי שורד! הכינו דמות לשני המקרים והצביעו על המפה.</p>
       <div class="hunt-row">
-        <span class="lbl">התפקיד שלכם</span>
-        <div class="seg" id="roleSeg" role="group" aria-label="בחירת תפקיד">
-          <button type="button" data-role="monster" class="on">אני המפלצת</button>
-          <button type="button" data-role="survivor">אני שורד</button>
+        <span class="lbl">מה מכינים עכשיו?</span>
+        <div class="seg" id="roleSeg" role="group" aria-label="איזו דמות להכין">
+          <button type="button" data-role="monster" class="on">המפלצת שלי</button>
+          <button type="button" data-role="survivor">השורד שלי</button>
         </div>
       </div>
       <div class="hunt-row">
@@ -1578,6 +1593,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   </section>
 </div>
 
+<div class="draw-box" id="drawBox">
+  <h2>מי יהיה המפלצת?</h2>
+  <div class="draw-cards" aria-hidden="true">
+    <div class="draw-card" id="drawMe"><div class="pic"></div><b></b><span></span></div>
+    <div class="draw-card" id="drawOther"><div class="pic"></div><b></b><span></span></div>
+  </div>
+  <p class="draw-result" id="drawResult" role="status"></p>
+</div>
 <script>
 (function(){
 "use strict";
@@ -2151,8 +2174,67 @@ function makeEntity(team, i, isPlayer, rosterChar){
     ai: { think: rand(0, 0.3), tx:pos.x, ty:pos.y, strafe: Math.random()<0.5?-1:1, target:null, hideBush:null, relocateT: rand(2,6) }
   };
 }
+/* ---------------- who is the monster: a fair draw before every hunt ---------------- */
+var DRAW_TIME = 3.4, drawT = 0, drawTimer = null;
+var myMonster = null; /* a guest's own pick, while the match shows the host's monster */
+function takeRole(role){
+  monsterRole = role;
+  refreshCustomFromSelection();
+  syncCreatorUI();
+  refreshModeUI();
+}
+function hideDraw(){
+  clearTimeout(drawTimer); drawTimer = null;
+  $('drawBox').classList.remove('show');
+}
+function showDraw(shownMonster){
+  hideDraw();
+  var mine = monsterRole === 'monster';
+  var rival = mpInMatch ? ((mpRemote && mpRemote.name) || 'השחקן השני') : (local2p ? 'שחקן 2' : 'המחשב');
+  var cards = [$('drawMe'), $('drawOther')], names = [local2p ? 'שחקן 1' : 'אתם', rival];
+  var part = function(c, q){ return c.querySelector(q); };
+  cards.forEach(function(c, i){
+    c.className = 'draw-card';
+    part(c, '.pic').textContent = '?'; part(c, 'b').textContent = names[i]; part(c, 'span').textContent = '';
+  });
+  $('drawResult').textContent = '';
+  $('drawBox').classList.add('show');
+  var won = mine ? 0 : 1, step = 0;
+  var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion:reduce)').matches;
+  var waits = calm ? [900] : [90, 90, 90, 110, 130, 160, 200, 260, 340, 430]; /* about 1.9 seconds, slowing down */
+  function reveal(){
+    cards.forEach(function(c, i){
+      var isMon = i === won;
+      c.className = 'draw-card' + (isMon ? ' won' : '');
+      var card = isMon && $('monsterPicker').querySelector('[data-monster="' + shownMonster + '"] svg');
+      var art = card || $(isMon ? 'modeMonster' : (i ? 'pickCat' : 'pickDog')).querySelector('svg');
+      var pic = part(c, '.pic'); pic.textContent = '';
+      if (art) pic.appendChild(art.cloneNode(true));
+      part(c, 'span').textContent = isMon ? 'המפלצת' : 'שורד';
+    });
+    $('drawResult').textContent = local2p ? names[won] + ' הוא המפלצת!'
+      : (mine ? 'אתם המפלצת!' : 'אתם שורדים! המפלצת: ' + rival);
+    sfx(mine ? 'roar' : 'power');
+    drawTimer = setTimeout(hideDraw, 1450);
+  }
+  function tick(){
+    if (step >= waits.length){ reveal(); return; }
+    /* the last light always lands on the drawn monster */
+    var lit = (waits.length - 1 - step) % 2 === 0 ? won : 1 - won;
+    if (!calm) cards.forEach(function(c, i){ c.classList.toggle('lit', i === lit); });
+    sfx('count');
+    drawTimer = setTimeout(tick, waits[step++]);
+  }
+  tick();
+}
 function startMatch(){
   ensureAudio();
+  var guest = mpMode === 'guest' && mpInMatch;
+  drawT = 0;
+  if (gameMode === 'monster' && !guest){
+    takeRole(Math.random() < 0.5 ? 'monster' : 'survivor');
+    drawT = DRAW_TIME; /* the countdown waits for the draw */
+  }
   if (typeof mpHostStartConfig === 'function') mpHostStartConfig();
   rageTold = false; lastOneTold = false; heartTimer = 0; mpWinner = null;
   score = { dog:0, cat:0, monster:0, hunters:0 };
@@ -2267,6 +2349,7 @@ function startMatch(){
   $('countdown').textContent = '';
   $('countdown').classList.add('show');
   window.scrollTo({ top:0, behavior:'smooth' });
+  if (gameMode === 'monster') showDraw(monsterEnt.monsterType);
 }
 function endMatch(winner){
   if (state === 'ended') return;
@@ -3076,6 +3159,7 @@ function aiControlTeams(e, dt){
 
 /* ---------------- update ---------------- */
 function update(dt){
+  if (state === 'countdown' && drawT > 0){ drawT -= dt; return; }
   elapsed += dt;
   if (state === 'countdown'){
     countdownT -= dt;
@@ -4858,13 +4942,7 @@ function updateStartBtn(){
   }
   if (gameMode === 'monster'){
     btn.disabled = false;
-    if (monsterRole === 'monster'){
-      var mName = customName() || MONSTERS[monsterType].name;
-      btn.textContent = 'היו ' + mName + ' — צאו לצוד!';
-    } else {
-      var sName = customName();
-      btn.textContent = sName ? 'התחבאו עם ' + sName + ' ושרדו!' : 'התחבאו ושרדו 2 דקות!';
-    }
+    btn.textContent = 'הגרילו מי המפלצת והתחילו!';
     return;
   }
   if (!playerTeam){ btn.disabled = true; btn.textContent = 'בחרו צד כדי להתחיל'; return; }
@@ -4887,7 +4965,7 @@ function refreshModeUI(){
   $('huntPanel').classList.toggle('show', mon);
   $('mapRow').style.display = mon ? 'none' : '';
   $('heroSub').textContent = mon
-    ? 'ציד־מחבואים כמו ב־GILLA VR: הצביעו על מפה, אחד הופך למפלצת וצד את כולם. לשורדים יש 2 דקות להתחבא, ואפשר לשחרר חברים מהכלוב!'
+    ? 'ציד־מחבואים כמו ב־GILLA VR: הצביעו על מפה, הגרלה בוחרת מי המפלצת, והיא צדה את כולם. לשורדים יש 2 דקות להתחבא, ואפשר לשחרר חברים מהכלוב!'
     : 'קרב קבוצות בחצר! בחרו צד ודמות מוכנה — או צרו לוחם משלכם עם תמונה שתעלו — והובילו את הקבוצה לניצחון.';
   $('creatorTitle').textContent = mon
     ? (asMonster ? 'עצבו את המפלצת שלכם' : 'הדמות השורדת שלכם')
@@ -4897,7 +4975,7 @@ function refreshModeUI(){
     : 'דמויות מוכנות';
   $('rosterNote').textContent = mon
     ? (asMonster
-      ? 'אלה השורדים שיתחבאו מפניכם — בלה, לונה, צלסי, ניקה וניק הספינקס תמיד בפנים, עם הסקינים המיוחדים שלהם! ניצחון כאן פותח סקין מיוחד. הדמות המסומנת תהיה שלכם אם תשחקו כשורד.'
+      ? 'אלה השורדים שיתחבאו מפניכם — בלה, לונה, צלסי, ניקה וניק הספינקס תמיד בפנים, עם הסקינים המיוחדים שלהם! ניצחון כאן פותח סקין מיוחד. הדמות המסומנת תהיה שלכם אם תצאו שורדים בהגרלה.'
       : 'בחרו שורד פתוח עם יכולת משלו — או עצבו דמות משלכם. הסקינים המיוחדים של לונה, צלסי, ניקה וניק נפתחים רק מניצחונות ב־BE THE MONSTER — ובלה הכי נדירה: 6 ניצחונות!')
     : 'הסקינים לא פתוחים מיד — מנצחים בקרבות כדי לפתוח אותם בהדרגה! הסקינים המיוחדים של לונה, צלסי, ניקה וניק הספינקס נפתחים רק דרך BE THE MONSTER — ובלה היא הכי קשה להשגה מכולם, אחרי 6 ניצחונות שם. בינתיים אפשר לשחק עם ״דמות משלי״.';
   $('sizeLabel').textContent = mon ? 'מספר שורדים' : 'גודל קבוצה';
@@ -4918,7 +4996,7 @@ function refreshModeUI(){
   $('howPickups').textContent = mon
     ? 'סונאר חושף את כל השורדים מדי פעם. מי שנתפס נכנס לכלוב, וחבר יכול לשחרר אותו פעם אחת!'
     : 'אספו אוכל כדי להתרפא, כוכב לכוח־על ומגן להגנה!';
-  $('switchBtn').textContent = mon ? 'להחליף תפקיד' : 'להחליף צד';
+  $('switchBtn').textContent = mon ? 'לשנות דמות או מפה' : 'להחליף צד';
   Array.prototype.forEach.call($('monsterPicker').children, function(card){
     var on = card.getAttribute('data-monster') === monsterType;
     card.classList.toggle('selected', on);
@@ -4938,8 +5016,8 @@ function refreshHowWin(){
   if (gameMode === 'monster'){
     var survivors = teamSize === 3 ? 5 : (teamSize === 5 ? 9 : 7);
     $('howWin').textContent = monsterRole === 'monster'
-      ? 'תפסו את כל ' + survivors + ' השורדים תוך 2 דקות. הם נעלמים בשיחים: חפשו שיח שרועד, והיזהרו שלא יפרצו את הכלובים.'
-      : 'שרדו 2 דקות מול המפלצת, יחד עם עוד ' + (survivors - 1) + ' שורדים. חבר נתפס? עמדו ליד הכלוב ושחררו אותו. מספיק שאחד חופשי בסוף כדי לנצח!';
+      ? 'אם יצאתם המפלצת: תפסו את כל ' + survivors + ' השורדים תוך 2 דקות. הם נעלמים בשיחים: חפשו שיח שרועד, והיזהרו שלא יפרצו את הכלובים.'
+      : 'אם יצאתם שורדים: שרדו 2 דקות מול המפלצת, יחד עם עוד ' + (survivors - 1) + ' שורדים. חבר נתפס? עמדו ליד הכלוב ושחררו אותו. מספיק שאחד חופשי בסוף כדי לנצח!';
   } else {
     var g = teamSize === 3 ? 9 : (teamSize === 5 ? 15 : 12);
     $('howWin').textContent = teamSize + ' נגד ' + teamSize + ', ראשונים ל־' + g + ' הפלות מנצחים.';
@@ -5563,6 +5641,11 @@ $('quitBtn').addEventListener('click', backToSelect);
 function backToSelect(){
   if (typeof mpNotifyLobby === 'function') mpNotifyLobby();
   state = 'select';
+  hideDraw(); drawT = 0;
+  if (myMonster){
+    monsterType = myMonster; myMonster = null;
+    refreshCustomFromSelection(); syncCreatorUI(); refreshModeUI();
+  }
   releaseInputs();
   $('gameScreen').style.display = 'none';
   $('selectScreen').style.display = 'block';
@@ -5668,7 +5751,7 @@ function collectProfile(){
       ear: custom.ear, earTouched: custom.earTouched, pattern: custom.pattern,
       expr: custom.expr, accessory: custom.accessory, collar: custom.collar
     },
-    monsterType: monsterType, monsterRole: monsterRole,
+    monsterType: myMonster || monsterType, monsterRole: monsterRole,
     difficulty: difficulty, teamSize: teamSize, mapTheme: teamMap,
     gameMode: gameMode,
     designs: designs,
@@ -6262,16 +6345,14 @@ function mpSetStatus(msg, kind){
   updateStartBtn();
 }
 function mpHelloData(isUpdate){
+  var asMon = gameMode === 'monster' && monsterRole === 'monster', wantMon = myMonster || monsterType;
   return {
     t:'hello', update: !!isUpdate,
     name: profileName || customName() || 'שחקן',
     charId: selectedCharId,
-    custom: {
-      name: custom.name, furIdx: custom.furIdx, furOverride: custom.furOverride,
-      ear: custom.ear, pattern: custom.pattern, expr: custom.expr,
-      accessory: custom.accessory, collar: custom.collar
-    },
-    monsterType: monsterType, monsterRole: monsterRole, playerTeam: playerTeam,
+    custom: asMon ? (designs.mine || copyDesign()) : copyDesign(),
+    customMon: asMon ? copyDesign() : (designs.monsterType === wantMon ? designs.monster : null),
+    monsterType: wantMon, monsterRole: monsterRole, playerTeam: playerTeam,
     battleWins: progress.battleWins, monsterWins: progress.monsterWins,
     vote: playerVote
   };
@@ -6512,8 +6593,9 @@ function assignSecondPlayer(){
       var cfg = MONSTERS[rType];
       target.hp = cfg.hp; target.maxHp = cfg.hp; target.speed = cfg.speed;
       target.name = (remote.name || 'שחקן 2') + ' · ' + cfg.name;
-      if (remote.custom){
-        var c = remote.custom;
+      target.fur = FURS[cfg.furIdx].c;
+      var c = remote.customMon === undefined ? remote.custom : remote.customMon;
+      if (c){
         target.fur = (c.furOverride && c.furOverride.length === 3) ? c.furOverride
           : (FURS[c.furIdx] ? FURS[c.furIdx].c : FURS[cfg.furIdx].c);
         if (IDX.acc.indexOf(c.accessory) >= 0) target.accessory = c.accessory;
@@ -6698,13 +6780,14 @@ function mpGuestStart(cfg){
   difficulty = cfg.difficulty || difficulty;
   teamSize = cfg.teamSize || teamSize;
   if (cfg.gameMode === 'monster'){
-    monsterRole = cfg.hostRole === 'monster' ? 'survivor' : 'monster';
-    monsterType = cfg.monsterType || monsterType;
+    if (!myMonster) myMonster = monsterType;
+    monsterType = MONSTERS[cfg.monsterType] ? cfg.monsterType : monsterType;
     mapVotes = { park:0, beach:0, night:0, lab:0 };
     mapVotes[cfg.mapTheme] = 10;
     playerVote = cfg.mapTheme;
     var myChar = charById(selectedCharId);
-    if (monsterRole === 'survivor' && myChar && !isUnlocked(myChar)) selectedCharId = 'custom';
+    if (myChar && !isUnlocked(myChar)) selectedCharId = 'custom';
+    takeRole(cfg.hostRole === 'monster' ? 'survivor' : 'monster');
   } else {
     playerTeam = other(cfg.hostTeam || 'dog');
     mapTheme = cfg.mapTheme || mapTheme;
@@ -6718,9 +6801,7 @@ function mpGuestStart(cfg){
   spectating = false; resetCages();
   mpGuestEnded = false;
   startMatch();
-  toast('המשחק התחיל! אתם ' + (gameMode === 'monster'
-    ? (monsterRole === 'monster' ? 'המפלצת' : 'שורד')
-    : (playerTeam === 'dog' ? 'בקבוצת הכלבים' : 'בקבוצת החתולים')));
+  if (gameMode !== 'monster') toast('המשחק התחיל! אתם ' + (playerTeam === 'dog' ? 'בקבוצת הכלבים' : 'בקבוצת החתולים'));
 }
 function mpHandleMessage(obj){
   if (!obj || typeof obj !== 'object') return;
