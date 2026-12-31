@@ -2190,6 +2190,7 @@ function drawRoles(){
   drawBot = { id:bot.id, name:bot.name, on: pickNo === (two ? 2 : 1) };
   takeRole(pickNo === 0 ? 'monster' : 'survivor');
 }
+var myPick = null; /* a guest's own skin, put aside while they play for the other side */
 var myMonster = null; /* a guest's own pick, while the match shows the host's monster */
 function takeRole(role){
   monsterRole = role;
@@ -5661,6 +5662,11 @@ function backToSelect(){
   if (typeof mpNotifyLobby === 'function') mpNotifyLobby();
   state = 'select';
   hideDraw(); drawT = 0;
+  if (myPick){
+    selectedCharId = myPick; myPick = null;
+    if (gameMode !== 'monster') pick(charById(selectedCharId).team);
+    refreshCustomFromSelection(); syncCreatorUI(); refreshModeUI();
+  }
   if (myMonster){
     monsterType = myMonster; myMonster = null;
     refreshCustomFromSelection(); syncCreatorUI(); refreshModeUI();
@@ -5763,7 +5769,7 @@ function collectProfile(){
     profileName: profileName,
     battleWins: progress.battleWins,
     monsterWins: progress.monsterWins,
-    selectedCharId: selectedCharId,
+    selectedCharId: myPick || selectedCharId,
     playerTeam: playerTeam,
     custom: {
       name: custom.name, furIdx: custom.furIdx, furOverride: custom.furOverride,
@@ -6368,7 +6374,7 @@ function mpHelloData(isUpdate){
   return {
     t:'hello', update: !!isUpdate,
     name: profileName || customName() || 'שחקן',
-    charId: selectedCharId,
+    charId: myPick || selectedCharId, gifted: isGranted(charById(myPick || selectedCharId)),
     custom: asMon ? (designs.mine || copyDesign()) : copyDesign(),
     customMon: asMon ? copyDesign() : (designs.monsterType === wantMon ? designs.monster : null),
     monsterType: wantMon, monsterRole: monsterRole, playerTeam: playerTeam,
@@ -6549,7 +6555,7 @@ function remoteCharValid(remote, team){
   if (!rc) return null;
   if (team && rc.team !== team) return null;
   var have = rc.unlock.type === 'monster' ? (remote.monsterWins || 0) : (remote.battleWins || 0);
-  if (have < rc.unlock.wins) return null;
+  if (have < rc.unlock.wins && !remote.gifted) return null; /* gifted skins need no wins */
   return rc;
 }
 function applyAppearance(e, remote, team){
@@ -6560,6 +6566,7 @@ function applyAppearance(e, remote, team){
     e.fur = rc.fur; e.ear = rc.ear; e.pattern = rc.pattern;
     e.expr = rc.expr; e.accessory = rc.accessory; e.collar = rc.collar;
     e.hideMul = rc.hide; e.senseMul = rc.sense; e.dashMul = rc.dash; e.dmgMul = rc.dmg;
+    e.rescueMul = rc.rescue || 1;
     e.maxHp = Math.round(e.maxHp * rc.hp);
     e.hp = e.maxHp;
     e.speed = e.speed * rc.speed;
@@ -6585,7 +6592,9 @@ function assignSecondPlayer(){
   var target = null;
   if (gameMode === 'monster'){
     if (monsterRole === 'monster' || drawBot.on){
-      target = entities.filter(function(e){ return !e.isMonster && !e.isPlayer; })[0] || null;
+      var free = entities.filter(function(e){ return !e.isMonster && !e.isPlayer; });
+      /* take the bot that has the friend's skin, so nobody appears twice */
+      target = (useRemote && mpRemote && free.filter(function(e){ return e.rosterId === mpRemote.charId; })[0]) || free[0] || null;
     } else {
       target = monsterEnt;
     }
@@ -6623,6 +6632,10 @@ function assignSecondPlayer(){
       }
     } else {
       target.name = remote.name || (remote.custom && remote.custom.name) || 'שחקן 2';
+      if (gameMode === 'monster'){ /* any skin may survive, cats too: start from a clean body */
+        var worn = remoteCharValid(remote, null), place = { x:target.x, y:target.y, mpId:'guest', name:target.name, isRemote:true };
+        Object.assign(target, makeEntity(worn ? worn.team : target.team, target.idx, false, null), place);
+      }
       applyAppearance(target, remote, target.team);
     }
     mpRemoteInput = { mx:0, my:0, angle:null, attack:false, specialQueued:false, dashQueued:false };
@@ -6796,6 +6809,7 @@ function mpApplySnapshot(snap){
   updateHud();
 }
 function mpGuestStart(cfg){
+  if (myPick){ selectedCharId = myPick; myPick = null; }
   gameMode = cfg.gameMode;
   difficulty = cfg.difficulty || difficulty;
   teamSize = cfg.teamSize || teamSize;
@@ -6813,7 +6827,9 @@ function mpGuestStart(cfg){
     playerTeam = other(cfg.hostTeam || 'dog');
     mapTheme = cfg.mapTheme || mapTheme;
     var rc = charById(selectedCharId);
-    if (rc && (rc.team !== playerTeam || !isUnlocked(rc))) selectedCharId = 'custom';
+    var wrongSide = rc && isUnlocked(rc) && rc.team !== playerTeam;
+    if (wrongSide) myPick = rc.id;
+    if (rc && (wrongSide || !isUnlocked(rc))) selectedCharId = 'custom';
     $('pickDog').classList.toggle('selected', playerTeam === 'dog');
     $('pickCat').classList.toggle('selected', playerTeam === 'cat');
   }
@@ -6822,7 +6838,8 @@ function mpGuestStart(cfg){
   spectating = false; resetCages();
   mpGuestEnded = false;
   startMatch();
-  if (gameMode !== 'monster') toast('המשחק התחיל! אתם ' + (playerTeam === 'dog' ? 'בקבוצת הכלבים' : 'בקבוצת החתולים'));
+  if (gameMode !== 'monster') toast('אתם בקבוצת ה' + (playerTeam === 'dog' ? 'כלבים' : 'חתולים') +
+    (myPick ? ', אז ' + charById(myPick).name + ' מחכה לסיבוב אחר' : '!'));
 }
 function mpHandleMessage(obj){
   if (!obj || typeof obj !== 'object') return;
