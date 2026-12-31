@@ -298,11 +298,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   .draw-box.show{display:grid;}
   .draw-box h2{margin:0;font-size:clamp(1.7rem,6vw,3rem);}
   .draw-cards{display:flex;gap:16px;justify-content:center;}
+  .draw-cards.three{gap:10px;}
+  .draw-cards.three .draw-card{width:min(29vw,210px);}
   .draw-card{width:min(40vw,230px);min-height:210px;padding:16px 10px;border-radius:22px;border:4px solid #33415f;background:#17233b;
     display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;}
   .draw-card .pic{height:110px;display:grid;place-items:center;font-size:5rem;font-weight:900;line-height:1;}
   .draw-card .pic svg{height:110px;width:auto;max-width:100%;}
   .draw-card b{font-size:1.15rem;overflow-wrap:anywhere;}
+  .draw-card .pic svg{max-width:min(24vw,170px);}
   .draw-card span{min-height:1.5em;font-weight:800;color:#cbd5e1;}
   .draw-card.lit{border-color:#facc15;background:#2a2a1c;}
   .draw-card.won{border-color:#22c55e;background:#14532d;}
@@ -1253,7 +1256,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
     <div class="hunt-panel" id="huntPanel">
       <h2>חדר הציד</h2>
-      <p class="hunt-sub">בכל סיבוב יש הגרלה: היא קובעת מי המפלצת ומי שורד! הכינו דמות לשני המקרים והצביעו על המפה.</p>
+      <p class="hunt-sub">בכל סיבוב יש הגרלה: היא קובעת מי המפלצת: אתם, החבר שלכם או בוט! הכינו דמות לשני המקרים והצביעו על המפה.</p>
       <div class="hunt-row">
         <span class="lbl">מה מכינים עכשיו?</span>
         <div class="seg" id="roleSeg" role="group" aria-label="איזו דמות להכין">
@@ -1598,6 +1601,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   <div class="draw-cards" aria-hidden="true">
     <div class="draw-card" id="drawMe"><div class="pic"></div><b></b><span></span></div>
     <div class="draw-card" id="drawOther"><div class="pic"></div><b></b><span></span></div>
+    <div class="draw-card" id="drawBot"><div class="pic"></div><b></b><span></span></div>
   </div>
   <p class="draw-result" id="drawResult" role="status"></p>
 </div>
@@ -2176,6 +2180,16 @@ function makeEntity(team, i, isPlayer, rosterChar){
 }
 /* ---------------- who is the monster: a fair draw before every hunt ---------------- */
 var DRAW_TIME = 3.4, drawT = 0, drawTimer = null;
+var drawBot = { id:null, name:'בוט', on:false }; /* the bot in the draw; on = it became the monster */
+/* everybody has the same chance: each player, and one bot */
+function drawRoles(){
+  var two = local2p || (mpMode === 'host' && mpConnected);
+  var bots = ROSTER.filter(function(c){ return c.id !== selectedCharId && !(mpRemote && c.id === mpRemote.charId); });
+  var pickNo = Math.floor(Math.random() * (two ? 3 : 2));
+  var bot = bots[Math.floor(Math.random() * bots.length)];
+  drawBot = { id:bot.id, name:bot.name, on: pickNo === (two ? 2 : 1) };
+  takeRole(pickNo === 0 ? 'monster' : 'survivor');
+}
 var myMonster = null; /* a guest's own pick, while the match shows the host's monster */
 function takeRole(role){
   monsterRole = role;
@@ -2190,8 +2204,12 @@ function hideDraw(){
 function showDraw(shownMonster){
   hideDraw();
   var mine = monsterRole === 'monster';
-  var rival = mpInMatch ? ((mpRemote && mpRemote.name) || 'השחקן השני') : (local2p ? 'שחקן 2' : 'המחשב');
-  var cards = [$('drawMe'), $('drawOther')], names = [local2p ? 'שחקן 1' : 'אתם', rival];
+  var rival = mpInMatch ? ((mpRemote && mpRemote.name) || 'השחקן השני') : (local2p ? 'שחקן 2' : null);
+  var cards = [$('drawMe'), $('drawOther'), $('drawBot')];
+  var names = [local2p ? 'שחקן 1' : 'אתם', rival, drawBot.name + ' (בוט)'];
+  cards[1].style.display = rival ? '' : 'none';
+  cards[0].parentNode.classList.toggle('three', !!rival);
+  if (!rival){ cards.splice(1, 1); names.splice(1, 1); }
   var part = function(c, q){ return c.querySelector(q); };
   cards.forEach(function(c, i){
     c.className = 'draw-card';
@@ -2199,7 +2217,7 @@ function showDraw(shownMonster){
   });
   $('drawResult').textContent = '';
   $('drawBox').classList.add('show');
-  var won = mine ? 0 : 1, step = 0;
+  var won = mine ? 0 : (drawBot.on ? cards.length - 1 : 1), step = 0;
   var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion:reduce)').matches;
   var waits = calm ? [900] : [90, 90, 90, 110, 130, 160, 200, 260, 340, 430]; /* about 1.9 seconds, slowing down */
   function reveal(){
@@ -2213,14 +2231,14 @@ function showDraw(shownMonster){
       part(c, 'span').textContent = isMon ? 'המפלצת' : 'שורד';
     });
     $('drawResult').textContent = local2p ? names[won] + ' הוא המפלצת!'
-      : (mine ? 'אתם המפלצת!' : 'אתם שורדים! המפלצת: ' + rival);
+      : (mine ? 'אתם המפלצת!' : 'אתם שורדים! המפלצת: ' + names[won]);
     sfx(mine ? 'roar' : 'power');
     drawTimer = setTimeout(hideDraw, 1450);
   }
   function tick(){
     if (step >= waits.length){ reveal(); return; }
     /* the last light always lands on the drawn monster */
-    var lit = (waits.length - 1 - step) % 2 === 0 ? won : 1 - won;
+    var lit = (won + waits.length - 1 - step) % cards.length;
     if (!calm) cards.forEach(function(c, i){ c.classList.toggle('lit', i === lit); });
     sfx('count');
     drawTimer = setTimeout(tick, waits[step++]);
@@ -2232,7 +2250,7 @@ function startMatch(){
   var guest = mpMode === 'guest' && mpInMatch;
   drawT = 0;
   if (gameMode === 'monster' && !guest){
-    takeRole(Math.random() < 0.5 ? 'monster' : 'survivor');
+    drawRoles();
     drawT = DRAW_TIME; /* the countdown waits for the draw */
   }
   if (typeof mpHostStartConfig === 'function') mpHostStartConfig();
@@ -2256,10 +2274,11 @@ function startMatch(){
     mapTheme = winningMap();
     OBSTACLES = MAP_LAYOUTS[mapTheme];
     monsterEnt = makeMonster();
+    if (drawBot.on) monsterEnt.name = drawBot.name + ' · ' + MONSTERS[monsterType].name;
     if (monsterRole === 'survivor') monsterEnt.speed *= HUNT_AI[difficulty].speed;
     entities.push(monsterEnt);
     /* survivors come from the fixed roster; Bella, Luna, Chelsea, Nika and Nick are always in */
-    var pool = ROSTER.filter(function(c){ return !(monsterRole === 'survivor' && c.id === selectedCharId); });
+    var pool = ROSTER.filter(function(c){ return !(monsterRole === 'survivor' && c.id === selectedCharId) && !(drawBot.on && c.id === drawBot.id); });
     var photoChars = pool.filter(function(c){ return c.photo; });
     var rest = shuffled(pool.filter(function(c){ return !c.photo; }));
     var lineup = photoChars.concat(rest);
@@ -2421,7 +2440,7 @@ function endMatch(winner){
   refreshUnlockUI();
   if (typeof saveProfile === 'function') saveProfile();
   if (typeof mpSendSnapshot === 'function') mpSendSnapshot(true);
-  if (net && mpMode === 'host' && mpInMatch)
+  if (net && mpMode === 'host' && mpInMatch && !(gameMode === 'monster' && drawBot.on))
     rpc('dvc_match_end', { p_token:acct.token, p_code:net.code, p_host_won:!!won }).catch(function(){});
   $('endBanner').classList.add('show');
   sfx(won ? 'win' : 'lose');
@@ -6565,7 +6584,7 @@ function assignSecondPlayer(){
   if (!useLocal && !useRemote) return;
   var target = null;
   if (gameMode === 'monster'){
-    if (monsterRole === 'monster'){
+    if (monsterRole === 'monster' || drawBot.on){
       target = entities.filter(function(e){ return !e.isMonster && !e.isPlayer; })[0] || null;
     } else {
       target = monsterEnt;
@@ -6582,7 +6601,7 @@ function assignSecondPlayer(){
     if (target.isMonster) target.name = 'שחקן 2 · ' + MONSTERS[target.monsterType].name;
     setTimeout(function(){
       toast(gameMode === 'monster'
-        ? (monsterRole === 'monster' ? 'שחקן 2 הוא שורד — חצים + . / , לבריחה!' : 'שחקן 2 הוא המפלצת — חצים + . למעיכה!')
+        ? (drawBot.on ? 'שניכם שורדים ביחד! שחקן 2: חצים + . / ,' : monsterRole === 'monster' ? 'שחקן 2 הוא שורד — חצים + . / , לבריחה!' : 'שחקן 2 הוא המפלצת — חצים + . למעיכה!')
         : 'שחקן 2 בקבוצה השנייה — חצים + . להתקפה!');
     }, 3600);
   } else {
@@ -6621,10 +6640,11 @@ function mpHostStartConfig(){
     gameMode: gameMode,
     hostTeam: playerTeam,
     hostRole: monsterRole,
+    botName: drawBot.name, botMonster: gameMode === 'monster' && drawBot.on,
     difficulty: difficulty,
     teamSize: teamSize,
     mapTheme: gameMode === 'monster' ? winningMap() : mapTheme,
-    monsterType: (gameMode === 'monster' && monsterRole === 'survivor' && mpRemote && MONSTERS[mpRemote.monsterType])
+    monsterType: (gameMode === 'monster' && monsterRole === 'survivor' && !drawBot.on && mpRemote && MONSTERS[mpRemote.monsterType])
       ? mpRemote.monsterType : monsterType
   });
 }
@@ -6787,7 +6807,8 @@ function mpGuestStart(cfg){
     playerVote = cfg.mapTheme;
     var myChar = charById(selectedCharId);
     if (myChar && !isUnlocked(myChar)) selectedCharId = 'custom';
-    takeRole(cfg.hostRole === 'monster' ? 'survivor' : 'monster');
+    drawBot = { id:null, name:String(cfg.botName || 'בוט').slice(0, 14), on:!!cfg.botMonster };
+    takeRole(cfg.hostRole === 'monster' || drawBot.on ? 'survivor' : 'monster');
   } else {
     playerTeam = other(cfg.hostTeam || 'dog');
     mapTheme = cfg.mapTheme || mapTheme;
